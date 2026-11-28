@@ -20,7 +20,7 @@ struct SettingsView: View {
             Divider()
             content
         }
-        .frame(width: 680, height: 790)
+        .frame(width: 680, height: 840)
     }
 
     // MARK: Sidebar
@@ -227,7 +227,7 @@ private struct GeneralTab: View {
             SectionHeader("Sleep")
             Card {
                 CardRow(title: "Hand sleep back after",
-                        caption: "Quiet time after Claude finishes before sleep is allowed again.") {
+                        caption: "Quiet time after Claude or a local model finishes before sleep is allowed again.") {
                     Picker("", selection: $graceSeconds) {
                         Text("1 minute").tag(60.0)
                         Text("2 minutes").tag(120.0)
@@ -237,6 +237,14 @@ private struct GeneralTab: View {
                     }
                     .labelsHidden()
                     .frame(width: 118)
+                }
+                CardDivider()
+                // Captionless, like the guard switches: with the thermal guard
+                // set to a temperature this tab already fills the window.
+                CardRow(title: "Also follow local models (Ollama)") {
+                    RowToggle(isOn: Binding(
+                        get: { power.followLocalModels },
+                        set: { power.followLocalModels = $0 }))
                 }
             }
 

@@ -58,6 +58,32 @@ working pauses auto mode for the current work, and the panel says so; the next
 fresh turn re-engages it. Without this the toggle would flip itself back on
 within seconds of you switching it off.
 
+### Local models
+
+Auto mode also holds while **Ollama** is generating, which no hook sees when
+it happens outside a Claude Code turn: a script calling Ollama from a
+background shell, a batch that outlives the turn that started it, a chat
+client. The panel says "Ollama working", or "1 session + Ollama working".
+(Claude Code pointed at Ollama with `ANTHROPIC_BASE_URL` is still Claude Code,
+and its hooks hold sleep as usual.)
+
+A model merely being loaded holds nothing. Ollama keeps a model in memory for
+its keep_alive after the last request (5 minutes by default, forever if so
+configured), so neither its API nor its runner process can tell working from
+loaded. StayAwake measures the time the runner actually spends computing: the
+GPU time the Metal driver accounts per process, with CPU time as the fallback.
+At 10% of a 20-second window it counts as working, so a one-second blip does
+not hold, and a batch with short pauses between requests stays held. After the
+last request the usual grace applies.
+
+Follows the Follow Claude Code switch, and can be turned off on its own in
+Settings. Other runtimes can be added by exact process name (untested, only
+Ollama has been measured):
+
+```sh
+defaults write cz.sebastiankucera.stayawake localModelProcesses -array ollama llama-server
+```
+
 ## Install
 
 Download the DMG from [Releases](../../releases), drag StayAwake to
@@ -145,7 +171,7 @@ numbers.
 ## Settings
 
 Settings… in the panel opens a sidebar-style window: **General** (launch at
-login, grace period, battery and thermal guard thresholds, panel options),
+login, grace period, local models, battery and thermal guard thresholds, panel options),
 **Auto-resume** (the wake, and what it relies on), **Setup**, and **About**. Everything applies live — the app reads
 these keys on every use, so there is no Save and no restart.
 
@@ -153,6 +179,7 @@ Every setting is also scriptable, same keys, same domain:
 
 ```sh
 defaults write cz.sebastiankucera.stayawake graceSeconds 120         # default 300
+defaults write cz.sebastiankucera.stayawake followLocalModels -bool false
 defaults write cz.sebastiankucera.stayawake batteryThreshold 30      # default 20
 defaults write cz.sebastiankucera.stayawake thermalGuard -bool false
 defaults write cz.sebastiankucera.stayawake thermalTrigger critical  # serious (default), critical, temperature
@@ -224,6 +251,7 @@ No Xcode project: a handful of Swift files compiled with `swiftc` into a bundle.
 | `Icon.swift` | menu bar art loading |
 | `Power.swift` | `pmset` state, auto mode, guards, auto-resume, IOKit reads |
 | `Thermal.swift` | thermal pressure labels and the SMC temperature reader |
+| `LocalModels.swift` | local model activity from per-process GPU and CPU time |
 | `Claims.swift` | claim store shared by app and hook helper |
 | `ClaimTool.swift` | `stayawake-claim`, invoked by hooks |
 | `Activity.swift` | the recent-events log |

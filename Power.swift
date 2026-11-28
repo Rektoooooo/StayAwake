@@ -68,6 +68,29 @@ final class PowerController: ObservableObject {
     @Published private(set) var thermalState = ProcessInfo.processInfo.thermalState
     /// Hottest CPU sensor in °C for the panel; nil when the SMC gave nothing.
     @Published private(set) var cpuTemperature: Int?
+    /// Local model runtimes computing right now, e.g. ["Ollama"]. In memory
+    /// only, never a claim file: a Claude usage limit sweeps the claims, and
+    /// it must not release a hold for work that limit does not bind.
+    @Published private(set) var localModels: [String] = []
+
+    /// Auto mode also holds while a local model is generating, which no hook
+    /// sees when it runs outside a Claude Code turn. On by default: with no
+    /// local runtime installed it never finds anything.
+    @Published var followLocalModels: Bool = UserDefaults.standard.object(forKey: followLocalModelsKey) as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(followLocalModels, forKey: Self.followLocalModelsKey)
+            refresh()
+        }
+    }
+
+    /// Anything auto mode holds for: a Claude Code claim or a busy local model.
+    var isWorking: Bool { claims.total > 0 || !localModels.isEmpty }
+
+    /// "1 session", "Ollama", "2 sessions + 1 agent + Ollama". Composed here
+    /// because ClaimCounts alone would caption a local-only hold "0 agents".
+    var workLabel: String {
+        ((claims.total > 0 ? [claims.label] : []) + localModels).joined(separator: " + ")
+    }
 
     /// Opt-in: wake the Mac shortly before a usage limit resets, so Claude
     /// Code's own continuation of the interrupted session is not lost to a
@@ -169,6 +192,11 @@ final class PowerController: ObservableObject {
     private static let batteryGuardKey = "batteryGuard"
     private static let thermalGuardKey = "thermalGuard"
     private static let autoResumeKey = "autoResume"
+    private static let followLocalModelsKey = "followLocalModels"
+    private let localProbe = LocalModelProbe()
+    /// About 2ms of process and registry reads, so sampled on the probe's own
+    /// cadence rather than on every tick and claim write.
+    private var localSampledAt = Date.distantPast
     /// The SMC sensor reader, once discovery has finished off the main thread.
     private var smc: SMCTemperature?
     /// A full sensor sweep costs a few milliseconds, so the panel figure is
@@ -333,6 +361,7 @@ final class PowerController: ObservableObject {
         #endif
         readState()
         claims = ClaimStore.counts()
+        sampleLocalModels()
         // Keep the previous reading through a mid-write parse failure; drop it
         // only once it is genuinely old (feed gone, e.g. wrap removed).
         if let fresh = UsageStore.read() {
@@ -362,6 +391,21 @@ final class PowerController: ObservableObject {
         if enforceBatteryGuard() { return }
         if enforceThermalGuard() { return }
         evaluateAuto()
+    }
+
+    private func sampleLocalModels() {
+        guard autoMode, followLocalModels else {
+            if !localModels.isEmpty { localModels = [] }
+            // A later re-enable starts from a fresh baseline, not from a
+            // delta spanning however long this was off.
+            localProbe.reset()
+            localSampledAt = .distantPast
+            return
+        }
+        guard Date().timeIntervalSince(localSampledAt) >= LocalModelProbe.interval else { return }
+        localSampledAt = Date()
+        let busy = localProbe.sample()
+        if busy != localModels { localModels = busy }
     }
 
     private func enforceBatteryGuard() -> Bool {
@@ -489,13 +533,13 @@ final class PowerController: ObservableObject {
     private func evaluateAuto() {
         guard autoMode else { idleSince = nil; return }
 
-        if claims.total > 0 {
+        if isWorking {
             idleSince = nil
             // The user explicitly released while this work was running, so
             // holding again now would just fight them.
             if autoSnoozed { return }
             if !sleepDisabled {
-                apply(true, reason: "\(claims.label) working")
+                apply(true, reason: "\(workLabel) working")
             }
             return
         }
@@ -667,7 +711,7 @@ final class PowerController: ObservableObject {
     func setSleepDisabled(_ enabled: Bool) {
         if enabled {
             autoSnoozed = false
-        } else if autoMode && claims.total > 0 {
+        } else if autoMode && isWorking {
             autoSnoozed = true
         }
         apply(enabled, reason: "by hand")
@@ -722,7 +766,8 @@ extension PowerController {
         passwordless: Bool = true,
         limitNotice: String? = nil,
         usage: UsageLimits? = nil,
-        cpuTemperature: Int? = nil
+        cpuTemperature: Int? = nil,
+        localModels: [String] = []
     ) -> PowerController {
         let controller = PowerController()
         controller.frozen = true
@@ -739,6 +784,7 @@ extension PowerController {
         controller.limitNotice = limitNotice
         controller.usage = usage
         controller.cpuTemperature = cpuTemperature
+        controller.localModels = localModels
         return controller
     }
 }

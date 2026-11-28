@@ -310,7 +310,7 @@ struct PanelView: View {
     private var autoRow: some View {
         SettingRow(
             symbol: "terminal.fill",
-            tint: power.autoMode && power.claims.total > 0 && !power.autoSnoozed ? .green : .secondary,
+            tint: power.autoMode && power.isWorking && !power.autoSnoozed ? .green : .secondary,
             title: "Follow Claude Code",
             caption: autoCaption,
             captionTint: power.autoMode && !power.passwordless ? .orange : .secondary,
@@ -434,10 +434,10 @@ struct PanelView: View {
         // Without the sudoers rule each transition would prompt for a password,
         // which defeats the point of automating it.
         if !power.passwordless { return "Needs passwordless setup" }
-        if power.autoSnoozed && power.claims.total > 0 {
+        if power.autoSnoozed && power.isWorking {
             return "Paused for current work"
         }
-        if power.claims.total > 0 { return "\(power.claims.label) working" }
+        if power.isWorking { return "\(power.workLabel) working" }
         if power.resumeHoldActive { return "Holding for Claude Code to continue" }
         if power.limitNotice != nil { return "Waiting out the usage limit" }
         // Derived from idleSince and the panel's own clock, so it counts down
