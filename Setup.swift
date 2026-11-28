@@ -23,7 +23,7 @@ enum Setup {
         var detail: String {
             switch self {
             case .sleepControl:
-                return "Changing the lid-close sleep setting needs administrator rights. This grants exactly two commands, nothing else."
+                return "Changing the lid-close sleep setting and the MagSafe light needs administrator rights. This grants exactly those, nothing else."
             case .claudeHooks:
                 return "Adds hooks so the Mac stays awake only while Claude Code is actually working. Existing hooks are left alone."
             case .loginItem:
@@ -67,6 +67,14 @@ enum Setup {
         // is yes for everything, so it reports grants that do not exist.
         let listing = Shell.run("/usr/bin/sudo", ["-n", "-l"]).out
         return listing.contains("disablesleep") && listing.contains("pmset schedule wake")
+            && listing.contains(MagSafeLED.helperPath) && magSafeHelperCurrent()
+    }
+
+    /// The installed helper speaks this app's contract. It is 0755, so asking
+    /// needs no privileges; a missing helper prints nothing and fails this.
+    static func magSafeHelperCurrent() -> Bool {
+        Shell.run(MagSafeLED.helperPath, ["version"]).out
+            .trimmingCharacters(in: .whitespacesAndNewlines) == MagSafeLED.helperVersion
     }
 
     private static func installSudoers() -> String? {
@@ -76,21 +84,40 @@ enum Setup {
               user.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil
         else { return "Unexpected user name, install the rule by hand" }
 
+        // The MagSafe helper is copied out of the bundle into a root-owned
+        // directory: a sudoers grant on a binary inside /Applications would
+        // let anything running as this user replace it and run as root.
+        let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/MacOS/stayawake-led").path
+        guard !bundled.contains("'"), FileManager.default.isExecutableFile(atPath: bundled)
+        else { return "The MagSafe helper is missing from the app, reinstall StayAwake" }
+        let helper = MagSafeLED.helperPath
+        let helperDirectory = (helper as NSString).deletingLastPathComponent
+        let stagedHelper = "\(helperDirectory)/.stayawake-led.new"
+
         // disablesleep drives the lid-close flag; schedule wake/cancel lets
-        // auto-resume wake the Mac when a usage limit resets. Nothing else.
-        let rule = "\(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset schedule wake *, /usr/bin/pmset schedule cancel *"
+        // auto-resume wake the Mac when a usage limit resets; blink and reset
+        // drive the MagSafe light. Nothing else.
+        let rule = "\(user) ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset schedule wake *, /usr/bin/pmset schedule cancel *, \(helper) blink, \(helper) reset"
         // Staged inside /etc/sudoers.d, which only root can write, so nothing
         // can swap the file between validation and install. The leading dot
-        // keeps sudo from reading the file while it is still a draft.
+        // keeps sudo from reading the file while it is still a draft. The
+        // helper is staged the same way, and lands before the rule naming it.
         let draft = "/etc/sudoers.d/.stayawake.draft"
         let final = "/etc/sudoers.d/stayawake"
         let command = [
+            "/bin/mkdir -p -m 0755 \(helperDirectory)",
+            "/usr/sbin/chown root:wheel \(helperDirectory)",
+            "/bin/chmod go-w \(helperDirectory)",
+            "/bin/cp '\(bundled)' \(stagedHelper)",
+            "/usr/sbin/chown root:wheel \(stagedHelper)",
+            "/bin/chmod 0755 \(stagedHelper)",
+            "/bin/mv -f \(stagedHelper) \(helper)",
             "/bin/echo '\(rule)' > \(draft)",
             "/usr/sbin/visudo -cf \(draft)",
             "/usr/sbin/chown root:wheel \(draft)",
             "/bin/chmod 0440 \(draft)",
             "/bin/mv \(draft) \(final)",
-        ].joined(separator: " && ") + " || { /bin/rm -f \(draft); exit 1; }"
+        ].joined(separator: " && ") + " || { /bin/rm -f \(draft) \(stagedHelper); exit 1; }"
 
         if let failure = runPrivileged(command) { return failure }
         return sudoersInstalled() ? nil : "The rule was written but sudo still asks for a password"

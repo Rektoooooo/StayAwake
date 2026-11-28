@@ -72,6 +72,8 @@ final class PowerController: ObservableObject {
     /// only, never a claim file: a Claude usage limit sweeps the claims, and
     /// it must not release a hold for work that limit does not bind.
     @Published private(set) var localModels: [String] = []
+    /// The root helper and its sudoers grant are installed and current.
+    @Published private(set) var magSafeReady = false
 
     /// Auto mode also holds while a local model is generating, which no hook
     /// sees when it runs outside a Claude Code turn. On by default: with no
@@ -194,6 +196,7 @@ final class PowerController: ObservableObject {
     private static let autoResumeKey = "autoResume"
     private static let followLocalModelsKey = "followLocalModels"
     private let localProbe = LocalModelProbe()
+    private let magSafe = MagSafeLight()
     /// About 2ms of process and registry reads, so sampled on the probe's own
     /// cadence rather than on every tick and claim write.
     private var localSampledAt = Date.distantPast
@@ -262,6 +265,7 @@ final class PowerController: ObservableObject {
             forName: .stayAwakeSetupDidChange, object: nil, queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
+                self?.magSafe.setupChanged()
                 self?.recheckSetup()
                 self?.refresh()
             }
@@ -348,9 +352,12 @@ final class PowerController: ObservableObject {
         DispatchQueue.global().async {
             let granted = Self.checkPasswordless()
             let continues = Setup.claudeAutoContinueEnabled()
+            let led = Shell.run("/usr/bin/sudo", ["-n", "-l"]).out.contains(MagSafeLED.helperPath)
+                && Setup.magSafeHelperCurrent()
             Task { @MainActor in
                 self.passwordless = granted
                 self.claudeAutoContinue = continues
+                self.magSafeReady = led
             }
         }
     }
@@ -359,6 +366,9 @@ final class PowerController: ObservableObject {
         #if PREVIEW
         if frozen { return }
         #endif
+        // Deferred so it also runs after the guards' early returns: a guard
+        // that hands sleep back must stop the blink too.
+        defer { updateMagSafe() }
         readState()
         claims = ClaimStore.counts()
         sampleLocalModels()
@@ -406,6 +416,21 @@ final class PowerController: ObservableObject {
         localSampledAt = Date()
         let busy = localProbe.sample()
         if busy != localModels { localModels = busy }
+    }
+
+    /// The MagSafe LED blinks while auto mode is actually holding sleep for
+    /// work: not while snoozed, not during the grace after it, not on battery
+    /// (the LED is dark there anyway). The lid is read last, only when
+    /// everything else already says blink.
+    private func updateMagSafe() {
+        #if PREVIEW
+        return   // the render tool must never start a root helper
+        #endif
+        let mode = MagSafeLight.mode
+        let wanted = mode != .off && autoMode && isWorking && !autoSnoozed
+            && sleepDisabled && !onBattery
+            && (mode == .always || Self.lidIsShut())
+        magSafe.set(blinking: wanted)
     }
 
     private func enforceBatteryGuard() -> Bool {
@@ -689,9 +714,16 @@ final class PowerController: ObservableObject {
         Shell.run("/usr/bin/pmset", ["sleepnow"])
     }
 
+    /// Read in-process from the power management root domain, the property
+    /// `ioreg -k AppleClamshellState` shows. The MagSafe light asks every
+    /// tick, where a spawned ioreg would be a process every two seconds.
     static func lidIsShut() -> Bool {
-        Shell.run("/usr/sbin/ioreg", ["-r", "-k", "AppleClamshellState", "-d", "4"])
-            .out.contains("\"AppleClamshellState\" = Yes")
+        let root = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
+        guard root != 0 else { return false }
+        defer { IOObjectRelease(root) }
+        let state = IORegistryEntryCreateCFProperty(
+            root, "AppleClamshellState" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+        return (state as? Bool) ?? false
     }
 
     static func hasExternalDisplay() -> Bool {
@@ -747,6 +779,8 @@ final class PowerController: ObservableObject {
     /// Leaving the flag set after quitting is the footgun this app exists to avoid.
     func restoreSleepAndQuit() {
         if sleepDisabled { setSleepDisabled(false) }
+        // Quitting closes the helper's stdin anyway; this just doesn't wait.
+        magSafe.set(blinking: false)
         NSApplication.shared.terminate(nil)
     }
 }

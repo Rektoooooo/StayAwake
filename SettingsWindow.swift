@@ -4,6 +4,7 @@ import SwiftUI
 enum SettingsTab: String, CaseIterable, Identifiable {
     case general = "General"
     case resume = "Auto-resume"
+    case magSafe = "MagSafe light"
     case setup = "Setup"
     case about = "About"
 
@@ -13,6 +14,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "gearshape"
         case .resume: return "clock.arrow.circlepath"
+        case .magSafe: return "powerplug.fill"
         case .setup: return "checklist"
         case .about: return "info.circle"
         }

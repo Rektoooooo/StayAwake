@@ -23,11 +23,16 @@ TARGET="arm64-apple-macos13.0"
 
 # The menu bar app.
 swiftc -O -target "$TARGET" -parse-as-library -o "$APP/Contents/MacOS/StayAwake" \
-	Icon.swift Claims.swift Usage.swift Resume.swift Activity.swift Login.swift Setup.swift Thermal.swift LocalModels.swift Power.swift Panel.swift SetupView.swift SettingsWindow.swift SettingsView.swift StayAwake.swift
+	Icon.swift Claims.swift Usage.swift Resume.swift Activity.swift Login.swift Setup.swift SMC.swift Thermal.swift LocalModels.swift MagSafeLED.swift MagSafeLight.swift Power.swift Panel.swift SetupView.swift SettingsWindow.swift SettingsView.swift StayAwake.swift
 
 # The hook helper Claude Code invokes. Shares ClaimStore with the app.
 swiftc -O -target "$TARGET" -parse-as-library -o "$APP/Contents/MacOS/stayawake-claim" \
 	Claims.swift ClaimTool.swift
+
+# The MagSafe light helper. Setup copies it to a root-owned directory and
+# grants it through sudoers; the copy in the bundle is never run as root.
+swiftc -O -target "$TARGET" -parse-as-library -o "$APP/Contents/MacOS/stayawake-led" \
+	SMC.swift MagSafeLED.swift MagSafeHelper.swift
 
 IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
 	| grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')}"
@@ -37,10 +42,13 @@ if [ -n "$IDENTITY" ]; then
 	# Nested code is signed before the bundle that contains it.
 	codesign --force --timestamp --options runtime --sign "$IDENTITY" \
 		"$APP/Contents/MacOS/stayawake-claim"
+	codesign --force --timestamp --options runtime --sign "$IDENTITY" \
+		"$APP/Contents/MacOS/stayawake-led"
 	codesign --force --timestamp --options runtime --sign "$IDENTITY" "$APP"
 	echo "Signed with: $IDENTITY"
 else
 	codesign --force --sign - "$APP/Contents/MacOS/stayawake-claim"
+	codesign --force --sign - "$APP/Contents/MacOS/stayawake-led"
 	codesign --force --sign - "$APP"
 	echo "Ad-hoc signed (no Developer ID certificate found)"
 fi

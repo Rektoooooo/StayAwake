@@ -84,6 +84,34 @@ Ollama has been measured):
 defaults write cz.sebastiankucera.stayawake localModelProcesses -array ollama llama-server
 ```
 
+### MagSafe light
+
+With the lid shut nothing on the Mac says whether it is awake on purpose. The
+MagSafe light can: while auto mode holds sleep for work, it **blinks in the
+colour macOS gives it**, orange while the battery is still charging and green
+once it is full or held at a charge limit, the same rule macOS applies, so it
+means exactly what it does with the lid open. When the work ends it goes
+steady again.
+So a blinking light means "agents working, awake on purpose", and the colour
+still tells you the charge.
+
+Settings › MagSafe light picks when: **Lid closed** (the default: with the lid
+open the screen already says what is going on), **Always**, or **Off**. The
+light only shows while charging over MagSafe.
+
+The light is SMC key `ACLC`, which only root may write. Setup installs a small
+helper, `stayawake-led`, into root-owned `/Library/PrivilegedHelperTools` and
+grants it exactly `blink` and `reset` through the same sudoers rule as the
+sleep flag. It is never run from inside the app bundle, which anything running
+as you could replace. The helper rewrites the key every second, since the SMC
+and macOS rewrite it on every charger reconnect and charge-state change. The
+app stops it by closing its input, and a crashed app closes it too. Every way
+out hands the light back to macOS, so it cannot be left blinking.
+
+(The glowing Apple logo on newer lids would be the obvious choice, but macOS's
+brightness service turns it off whenever the lid closes, with no way for an app
+to override it.)
+
 ## Install
 
 Download the DMG from [Releases](../../releases), drag StayAwake to
@@ -92,9 +120,11 @@ Applications, and launch it.
 First run opens a three-step setup:
 
 1. **Allow sleep control.** One administrator prompt installs a sudoers rule
-   granting exactly `pmset -a disablesleep 1` and `... 0` for your user, and
-   nothing else. Without it, every change to the sleep flag would pop an
-   authentication dialog, which makes auto mode unusable.
+   granting your user exactly `pmset -a disablesleep 1` and `... 0`,
+   `pmset schedule wake` and `cancel` for auto-resume, and the MagSafe light
+   helper's `blink` and `reset`, and nothing else. Without it, every change to
+   the sleep flag would pop an authentication dialog, which makes auto mode
+   unusable.
 2. **Connect Claude Code.** Adds the six hooks above to
    `~/.claude/settings.json`. Your existing hooks are preserved; only entries
    mentioning `stayawake-claim` are touched, and the file is backed up first.
@@ -172,7 +202,7 @@ numbers.
 
 Settings… in the panel opens a sidebar-style window: **General** (launch at
 login, grace period, local models, battery and thermal guard thresholds, panel options),
-**Auto-resume** (the wake, and what it relies on), **Setup**, and **About**. Everything applies live — the app reads
+**Auto-resume** (the wake, and what it relies on), **MagSafe light**, **Setup**, and **About**. Everything applies live — the app reads
 these keys on every use, so there is no Save and no restart.
 
 Every setting is also scriptable, same keys, same domain:
@@ -180,6 +210,7 @@ Every setting is also scriptable, same keys, same domain:
 ```sh
 defaults write cz.sebastiankucera.stayawake graceSeconds 120         # default 300
 defaults write cz.sebastiankucera.stayawake followLocalModels -bool false
+defaults write cz.sebastiankucera.stayawake magSafeBlink always        # lidClosed (default), always, off
 defaults write cz.sebastiankucera.stayawake batteryThreshold 30      # default 20
 defaults write cz.sebastiankucera.stayawake thermalGuard -bool false
 defaults write cz.sebastiankucera.stayawake thermalTrigger critical  # serious (default), critical, temperature
@@ -247,11 +278,15 @@ No Xcode project: a handful of Swift files compiled with `swiftc` into a bundle.
 | `SettingsWindow.swift` | settings window host |
 | `SetupView.swift` | onboarding, embedded as the Setup tab |
 | `Resume.swift` | auto-resume's pending wake, persisted across sleep |
-| `Setup.swift` | sudoers rule and hook installation |
+| `Setup.swift` | sudoers rule, LED helper and hook installation |
 | `Icon.swift` | menu bar art loading |
 | `Power.swift` | `pmset` state, auto mode, guards, auto-resume, IOKit reads |
+| `SMC.swift` | the AppleSMC user client, shared by the app and the LED helper |
 | `Thermal.swift` | thermal pressure labels and the SMC temperature reader |
 | `LocalModels.swift` | local model activity from per-process GPU and CPU time |
+| `MagSafeLED.swift` | the LED helper's path, version and SMC key, shared by app and helper |
+| `MagSafeLight.swift` | the app's side of the MagSafe light: runs and stops the helper |
+| `MagSafeHelper.swift` | `stayawake-led`, the root helper that blinks the MagSafe light |
 | `Claims.swift` | claim store shared by app and hook helper |
 | `ClaimTool.swift` | `stayawake-claim`, invoked by hooks |
 | `Activity.swift` | the recent-events log |

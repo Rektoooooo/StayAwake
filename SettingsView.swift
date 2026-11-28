@@ -27,7 +27,7 @@ struct SettingsView: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach([SettingsTab.general, .resume, .setup]) { candidate in
+            ForEach([SettingsTab.general, .resume, .magSafe, .setup]) { candidate in
                 sidebarItem(candidate)
             }
             Spacer()
@@ -76,6 +76,7 @@ struct SettingsView: View {
                 switch tab {
                 case .general: GeneralTab(power: power)
                 case .resume: ResumeTab(power: power)
+                case .magSafe: MagSafeTab(power: power) { tab = .setup }
                 case .setup: SetupView(onFinish: onClose, embedded: true)
                 case .about: AboutTab()
                 }
@@ -91,6 +92,7 @@ extension SettingsTab {
         switch self {
         case .general: return Color(red: 0.55, green: 0.57, blue: 0.60)
         case .resume: return Color(red: 0.35, green: 0.52, blue: 0.95)
+        case .magSafe: return Color(red: 0.95, green: 0.58, blue: 0.15)
         case .setup: return Color(red: 0.30, green: 0.72, blue: 0.42)
         case .about: return Color(red: 0.58, green: 0.42, blue: 0.90)
         }
@@ -386,6 +388,89 @@ private struct ResumeTab: View {
         .padding(.bottom, 16)
         .onAppear {
             // Reads a file off the main thread; never inside a render pass.
+            power.recheckSetup()
+        }
+    }
+}
+
+// MARK: - MagSafe light
+
+private struct MagSafeTab: View {
+    @ObservedObject var power: PowerController
+    var openSetup: () -> Void
+
+    @AppStorage("magSafeBlink") private var mode = MagSafeLight.Mode.lidClosed.rawValue
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Card {
+                CardRow(title: "Blink while agents work",
+                        caption: "With the lid shut, the MagSafe light is the one thing still visible. It keeps the colour macOS gives it and blinks while the Mac is awake for work.") {
+                    Picker("", selection: $mode) {
+                        Text("Off").tag(MagSafeLight.Mode.off.rawValue)
+                        Text("Lid closed").tag(MagSafeLight.Mode.lidClosed.rawValue)
+                        Text("Always").tag(MagSafeLight.Mode.always.rawValue)
+                    }
+                    .labelsHidden()
+                    .frame(width: 128)
+                }
+            }
+
+            if mode != MagSafeLight.Mode.off.rawValue {
+                SectionHeader("How to read it")
+                Card {
+                    CardRow(title: "Blinking orange",
+                            caption: "Agents are working; the battery is still charging.") {
+                        Circle().fill(Color.orange).frame(width: 10, height: 10)
+                    }
+                    CardDivider()
+                    CardRow(title: "Blinking green",
+                            caption: "Agents are working; the battery is full, or held at its charge limit.") {
+                        Circle().fill(Color.green).frame(width: 10, height: 10)
+                    }
+                    CardDivider()
+                    CardRow(title: "Steady",
+                            caption: "Nothing is working. macOS shows the charge as usual, and sleep comes back after the grace period.") {
+                        EmptyView()
+                    }
+                }
+                Text(mode == MagSafeLight.Mode.lidClosed.rawValue
+                     ? "Only visible while charging over MagSafe. With the lid open the light stays steady: the screen already says what is going on."
+                     : "Only visible while charging over MagSafe.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 2)
+
+                if !power.magSafeReady || !power.autoMode {
+                    SectionHeader("Needs attention")
+                    Card {
+                        if !power.magSafeReady {
+                            CardRow(title: "Setup needs to run once more",
+                                    caption: "A small helper drives the light, and changing it needs administrator rights. Run Allow sleep control in Setup.",
+                                    captionTint: .orange) {
+                                Button("Open Setup", action: openSetup)
+                            }
+                        }
+                        if !power.magSafeReady && !power.autoMode {
+                            CardDivider()
+                        }
+                        if !power.autoMode {
+                            CardRow(title: "Follow Claude Code is off",
+                                    caption: "The light blinks for the work auto mode keeps the Mac awake for. Turn it on in the panel.",
+                                    captionTint: .orange) { EmptyView() }
+                        }
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 22)
+        .padding(.bottom, 16)
+        // Applies within a tick anyway; this makes it immediate.
+        .onChange(of: mode) { _ in power.refresh() }
+        .onAppear {
+            // Spawns sudo and the helper; never inside a render pass.
             power.recheckSetup()
         }
     }
