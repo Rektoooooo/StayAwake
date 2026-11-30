@@ -23,7 +23,7 @@ TARGET="arm64-apple-macos13.0"
 
 # The menu bar app.
 swiftc -O -target "$TARGET" -parse-as-library -o "$APP/Contents/MacOS/StayAwake" \
-	Icon.swift Claims.swift Usage.swift Resume.swift Activity.swift Login.swift Setup.swift SMC.swift Thermal.swift LocalModels.swift MagSafeLED.swift MagSafeLight.swift Power.swift Panel.swift SetupView.swift SettingsWindow.swift SettingsView.swift StayAwake.swift
+	Icon.swift Claims.swift Usage.swift Resume.swift Activity.swift Login.swift Setup.swift SMC.swift Thermal.swift LocalModels.swift MagSafeLED.swift MagSafeLight.swift Power.swift IslandLink.swift Panel.swift SetupView.swift SettingsWindow.swift SettingsView.swift StayAwake.swift
 
 # The hook helper Claude Code invokes. Shares ClaimStore with the app.
 swiftc -O -target "$TARGET" -parse-as-library -o "$APP/Contents/MacOS/stayawake-claim" \

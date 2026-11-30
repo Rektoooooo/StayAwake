@@ -26,6 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var iconSink: AnyCancellable?
+    private var visibilitySink: AnyCancellable?
+    private var link: IslandLink!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         power = PowerController()
@@ -47,6 +49,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         SettingsWindow.shared.configure(power: power)
 
+        // Clawd Island shows StayAwake's state and switches it; while it runs, the menu bar icon
+        // can step aside (Settings › General › Panel), and the island opens the panel instead.
+        link = IslandLink(power: power)
+        link.onOpenPanel = { [weak self] in self?.openPanel() }
+        link.start()
+        let workspace = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification] {
+            workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateIconVisibility() }
+            }
+        }
+        // And on every poll (2s): catches a quit the notification raced and the setting changing.
+        // Not UserDefaults.didChangeNotification: hiding a status item writes its own defaults key
+        // before it takes effect, so that observer looped until the stack overflowed (seen).
+        visibilitySink = power.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.updateIconVisibility() } }
+        }
+        updateIconVisibility()
+
         // First run, or a run where setup is still incomplete: offer to finish
         // it rather than silently doing nothing useful.
         if !Setup.isComplete {
@@ -62,6 +83,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         NSLog("StayAwake terminating")
+    }
+
+    /// Hidden only while Clawd Island actually runs, so the icon comes back if the island quits.
+    private func updateIconVisibility() {
+        guard !updatingIcon else { return }   // isVisible's setter can call back in before it lands
+        updatingIcon = true
+        defer { updatingIcon = false }
+        let hide = (UserDefaults.standard.object(forKey: "hideIconWithIsland") as? Bool ?? true) && IslandLink.islandRunning
+        if statusItem.isVisible == hide { statusItem.isVisible = !hide }
+    }
+    private var updatingIcon = false
+
+    /// The island's "StayAwake panel…": the popover from the icon, or Settings while it's hidden.
+    private func openPanel() {
+        if statusItem.isVisible {
+            if !popover.isShown { togglePanel() }
+        } else {
+            SettingsWindow.shared.show()
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    /// Opening StayAwake again (Finder, Spotlight) while its icon is hidden shows Settings.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if !statusItem.isVisible { SettingsWindow.shared.show() }
+        return true
     }
 
     @objc private func togglePanel() {

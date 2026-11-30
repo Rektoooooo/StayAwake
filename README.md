@@ -198,6 +198,29 @@ threshold; a warning shown at 96% is noise that teaches you to ignore it. If
 the app's own readings ever go stale, the row says so instead of showing old
 numbers.
 
+## Clawd Island
+
+[Clawd Island](https://github.com/Rektoooooo/clawd-island), a Dynamic Island for Claude Code, shows
+StayAwake in the open island ("Awake", "Sleeps in 4:12") with a menu for Keep awake and Follow
+Claude Code, and turns the battery and heat guards and resume wakes into island alerts. While the
+island runs, StayAwake's menu bar icon steps aside (Settings › General › Panel); opening StayAwake
+again shows its Settings.
+
+They stay two apps on purpose: the sleep hold must never depend on the island staying up.
+
+The link is small and documented, protocol v1:
+
+- **State**: `~/Library/Application Support/StayAwake/state.json`, rewritten when it changes, then
+  the distributed notification `cz.sebastiankucera.stayawake.stateChanged`. Dates are Unix
+  seconds. Fields: `sleepDisabled`, `holding`, `holdKind` (work, hand, resume, none),
+  `followClaudeCode`, `pausedByHand`, `workLabel`, `releaseAt`, `batteryGuard`, `thermalGuard`,
+  `usageLimitResetAt`, `resumeAt`.
+- **Commands**: the distributed notification `cz.sebastiankucera.stayawake.command` with
+  `action` `keepAwake` / `followClaudeCode` (and a Bool `value`) or `openPanel`. They take the
+  same paths as the panel's switches, so the guards and the auto-mode pause apply unchanged. Any
+  local process could post one, but it grants nothing new: anything running as you can already
+  run the pmset commands the sudoers rule allows.
+
 ## Settings
 
 Settings… in the panel opens a sidebar-style window: **General** (launch at

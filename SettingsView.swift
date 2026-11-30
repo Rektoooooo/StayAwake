@@ -196,6 +196,7 @@ private struct GeneralTab: View {
     @AppStorage("thermalTrigger") private var thermalTrigger = "serious"
     @AppStorage("thermalTemperature") private var thermalTemperature = 95
     @AppStorage("showUsageLimits") private var showUsageLimits = true
+    @AppStorage("hideIconWithIsland") private var hideIconWithIsland = true
     @AppStorage("debugHeartbeat") private var debugHeartbeat = false
 
     @State private var loginEnabled = false
@@ -316,6 +317,11 @@ private struct GeneralTab: View {
             Card {
                 CardRow(title: "Show usage limits") {
                     RowToggle(isOn: $showUsageLimits)
+                }
+                CardDivider()
+                CardRow(title: "Hide the menu bar icon while Clawd Island runs",
+                        caption: "The island shows StayAwake and switches it. The icon comes back when the island quits; opening StayAwake again shows Settings.") {
+                    RowToggle(isOn: $hideIconWithIsland)
                 }
                 CardDivider()
                 CardRow(title: "Debug heartbeat file",
